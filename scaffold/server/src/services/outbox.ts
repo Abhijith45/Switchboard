@@ -1,6 +1,7 @@
 import { config } from '../config.js';
 import { getCollections, getDb } from '../db.js';
 import { ensureConversation, isMongoDuplicateKeyError } from './conversations.js';
+import { emitWsEvent } from './wsEvents.js';
 
 const workerListeners = new Set<() => void>();
 
@@ -64,6 +65,13 @@ export async function enqueueReply(
     if (!isMongoDuplicateKeyError(err)) throw err;
     duplicate = true;
   }
+
+  await emitWsEvent(workspace, `status:${clientRef}:queued`, {
+    type: 'message.status',
+    contact,
+    client_ref: clientRef,
+    status: 'queued',
+  });
 
   triggerOutboxWakeup();
   return { ok: true, duplicate };

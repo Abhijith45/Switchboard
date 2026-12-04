@@ -3,9 +3,12 @@ import { createServer } from 'node:http';
 import { config } from './config.js';
 import { closeDb, ensureIndexes, getDb, pingDb } from './db.js';
 import { closeRedis, pingRedis } from './redis.js';
+import { apiRouter } from './routes/api.js';
+import { authRouter } from './routes/auth.js';
 import { graderRouter } from './routes/grader.js';
 import { webhooksRouter } from './routes/webhooks.js';
 import { startOutboxWorker, stopOutboxWorker } from './workers/pigeonSender.js';
+import { attachWebSocketServer, closeWebSocketServer } from './ws/gateway.js';
 
 const app = express();
 let ready = false;
@@ -26,8 +29,10 @@ app.get('/healthz', async (_req, res) => {
 });
 
 // Mount raw-body webhooks before any JSON middleware, and keep JSON parsing
-// route-local on /__grader and future /api routers.
+// route-local on /__grader and /api routers.
 app.use('/webhooks', webhooksRouter);
+app.use('/auth', authRouter);
+app.use('/api', apiRouter);
 app.use('/__grader', graderRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -52,6 +57,7 @@ async function shutdown(signal: string): Promise<void> {
 
   try {
     await stopOutboxWorker();
+    await closeWebSocketServer();
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
@@ -75,6 +81,7 @@ async function bootstrap(): Promise<void> {
   const db = await getDb();
   await ensureIndexes(db);
   await pingRedis();
+  await attachWebSocketServer(server);
   ready = true;
   startOutboxWorker();
 
