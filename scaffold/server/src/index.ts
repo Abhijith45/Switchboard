@@ -4,6 +4,8 @@ import { config } from './config.js';
 import { closeDb, ensureIndexes, getDb, pingDb } from './db.js';
 import { closeRedis, pingRedis } from './redis.js';
 import { graderRouter } from './routes/grader.js';
+import { webhooksRouter } from './routes/webhooks.js';
+import { startOutboxWorker, stopOutboxWorker } from './workers/pigeonSender.js';
 
 const app = express();
 let ready = false;
@@ -23,8 +25,9 @@ app.get('/healthz', async (_req, res) => {
   }
 });
 
-// Mount /__grader routes with route-local JSON parsing so future raw-body
-// webhook verification on /webhooks/pigeon is never pre-parsed globally.
+// Mount raw-body webhooks before any JSON middleware, and keep JSON parsing
+// route-local on /__grader and future /api routers.
+app.use('/webhooks', webhooksRouter);
 app.use('/__grader', graderRouter);
 
 app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
@@ -48,6 +51,7 @@ async function shutdown(signal: string): Promise<void> {
   forceExit.unref();
 
   try {
+    await stopOutboxWorker();
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });
@@ -72,6 +76,7 @@ async function bootstrap(): Promise<void> {
   await ensureIndexes(db);
   await pingRedis();
   ready = true;
+  startOutboxWorker();
 
   server.listen(config.port, () => {
     console.log(`server on http://localhost:${config.port} (instance=${config.instanceId})`);

@@ -12,6 +12,8 @@ export async function getDb(): Promise<Db> {
       const c = new MongoClient(config.mongoUrl, {
         serverSelectionTimeoutMS: 5000,
         connectTimeoutMS: 5000,
+        minPoolSize: 15,
+        maxPoolSize: 40,
       });
       connectPromise = c.connect().then((connected) => {
         client = connected;

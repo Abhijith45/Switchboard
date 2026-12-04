@@ -4,6 +4,8 @@ import { config } from '../config.js';
 import { getCollections, getDb } from '../db.js';
 import { bumpEpoch, deleteByPrefix } from '../redis.js';
 import type { OutboundStatus, SnapshotResponse } from '../schema.js';
+import { claimConversation } from '../services/conversations.js';
+import { enqueueReply } from '../services/outbox.js';
 
 function constantTimeMatch(provided: string | undefined, expected: string): boolean {
   if (!provided) return false;
@@ -106,6 +108,45 @@ graderRouter.get('/snapshot', async (_req, res, next) => {
     }
 
     res.status(200).json(out);
+  } catch (err) {
+    next(err);
+  }
+});
+
+graderRouter.post('/claim', async (req, res, next) => {
+  try {
+    const body = req.body as Record<string, unknown> | undefined;
+    const workspace = typeof body?.workspace === 'string' ? body.workspace : '';
+    const contact = typeof body?.contact === 'string' ? body.contact : '';
+    const agent = typeof body?.agent === 'string' ? body.agent : '';
+
+    if (!config.allowedWorkspaces.has(workspace) || !contact || !agent) {
+      res.status(400).json({ error: 'invalid_claim_request' });
+      return;
+    }
+
+    const result = await claimConversation(workspace, contact, agent);
+    res.status(result.status).json({ ok: result.ok, assignee: result.assignee });
+  } catch (err) {
+    next(err);
+  }
+});
+
+graderRouter.post('/reply', async (req, res, next) => {
+  try {
+    const body = req.body as Record<string, unknown> | undefined;
+    const workspace = typeof body?.workspace === 'string' ? body.workspace : '';
+    const contact = typeof body?.contact === 'string' ? body.contact : '';
+    const text = typeof body?.text === 'string' ? body.text : '';
+    const clientRef = typeof body?.client_ref === 'string' ? body.client_ref : '';
+
+    if (!config.allowedWorkspaces.has(workspace) || !contact || !text || !clientRef) {
+      res.status(400).json({ error: 'invalid_reply_request' });
+      return;
+    }
+
+    await enqueueReply(workspace, contact, text, clientRef);
+    res.status(202).json({ ok: true, client_ref: clientRef, status: 'queued' });
   } catch (err) {
     next(err);
   }
