@@ -42,6 +42,9 @@ app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 const server = createServer(app);
+// Keep idle upstream sockets open longer than load-balancer keep-alive pools to prevent 502 ECONNRESET races.
+server.keepAliveTimeout = 65_000;
+server.headersTimeout = 66_000;
 
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
@@ -58,6 +61,7 @@ async function shutdown(signal: string): Promise<void> {
   try {
     await stopOutboxWorker();
     await closeWebSocketServer();
+    server.closeIdleConnections();
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()));
     });

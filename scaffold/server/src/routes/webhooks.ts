@@ -3,8 +3,9 @@ import express, { Router } from 'express';
 import { config } from '../config.js';
 import { getCollections, getDb } from '../db.js';
 import { getRedis } from '../redis.js';
-import type { MessageStatus } from '../schema.js';
+import type { OutboundStatus } from '../schema.js';
 import { ensureConversation, isMongoDuplicateKeyError } from '../services/conversations.js';
+import { allowedPrevOutboundStatuses } from '../services/messageRules.js';
 import { emitWsEvent } from '../services/wsEvents.js';
 
 const MAX_SIGNATURE_AGE_SECONDS = 300;
@@ -196,8 +197,7 @@ webhooksRouter.post(
 
         const clientRef = data.client_ref;
         const providerMessageId = typeof data.message_id === 'string' ? data.message_id : null;
-        const allowedPrev: MessageStatus[] =
-          status === 'sent' ? ['queued'] : ['queued', 'sent'];
+        const allowedPrev = allowedPrevOutboundStatuses(status as OutboundStatus);
 
         const db = await getDb();
         const { messages } = getCollections(db);

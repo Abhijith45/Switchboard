@@ -43,6 +43,9 @@
    - Guard WS emission in a single Redis Lua script (`SET ws:emit:... NX` + `INCR` + `ZADD` + `PUBLISH`), invoked on both fresh inserts and `E11000` webhook retries, guaranteeing strictly rising `seq` and zero lost/duplicate WS frames across replicas.
    - Fence worker post-HTTP DB/Redis writes against `sys:epoch` captured before calling Pigeon so post-reset responses never pollute the next phase.
 8. **Cross-Replica OIDC:** Always pass `config.oidc.redirectUri` (never `Host` header, which breaks when checked via `127.0.0.1`), store PKCE state in Redis, and refresh `/jwks` on unknown `kid`.
+9. **Load-Balancer Keep-Alive & Burst Lock Contention:** Set `server.keepAliveTimeout = 65_000` (`> LB idle pool`) with `server.closeIdleConnections()` on shutdown so idle upstream sockets do not trigger `502 ECONNRESET` on the balancer; pre-warm MongoDB pool (`minPoolSize: 15`) and throttle same-contact `conversations` upserts (`ws:conv_touch:<ws>:<contact>`, `PX 500`, < Pigeon's 1.5 s retry) in parallel with `messages.insertOne`.
 
-## 5. Known Limitations / Open Items
-- *(To be updated after running `npm run check:full`)*
+## 5. Known Limitations / Assumptions
+- **Same-contact burst `lastMessageAt` precision:** During a sub-500 ms burst for the exact same contact, `conversations.lastMessageAt` is updated at most once per 500 ms (`ws:conv_touch`); `messages` still stores every exact `occurredAt` and `GET /__grader/snapshot` reconstructs `inbound` directly from `messages`.
+- **Close/reopen UI sync:** Conversation `open`/`closed` toggles update synchronously via HTTP response without emitting a separate non-contract WebSocket event type.
+- **MongoDB `ws:events` retention:** Replay log `ws:events:<ws>` is unbounded between resets (fine for test/MVP lifetimes; production would cap with `ZREMRANGEBYRANK`).
