@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 // Every setting comes from the environment. The defaults match the harness,
 // so this runs with no .env file. If ../../.env exists it is loaded first.
 try {
@@ -8,20 +10,24 @@ try {
 
 const env = (name: string, fallback: string) => process.env[name] ?? fallback;
 
+const pigeonApiKeys: Record<string, string> = {
+  ws_acme: env('PIGEON_KEY_WS_ACME', 'pk_acme_7d1f0a'),
+  ws_globex: env('PIGEON_KEY_WS_GLOBEX', 'pk_globex_c93b22'),
+};
+
 export const config = {
+  instanceId: randomUUID(),
   port: Number(env('PORT', '4000')),
   webOrigin: env('WEB_ORIGIN', 'http://localhost:5173'),
   graderToken: env('GRADER_TOKEN', 'grader-dev-token'),
   mongoUrl: env('MONGO_URL', 'mongodb://localhost:27017/switchboard'),
   redisUrl: env('REDIS_URL', 'redis://localhost:6379'),
   elasticsearchUrl: env('ELASTICSEARCH_URL', 'http://localhost:9200'),
+  allowedWorkspaces: new Set(Object.keys(pigeonApiKeys)),
   pigeon: {
     url: env('PIGEON_URL', 'http://localhost:4010'),
     webhookSecret: env('PIGEON_WEBHOOK_SECRET', 'whsec_pigeon_dev'),
-    apiKeys: {
-      ws_acme: env('PIGEON_KEY_WS_ACME', 'pk_acme_7d1f0a'),
-      ws_globex: env('PIGEON_KEY_WS_GLOBEX', 'pk_globex_c93b22'),
-    } as Record<string, string>,
+    apiKeys: pigeonApiKeys,
   },
   oidc: {
     issuer: env('OIDC_ISSUER', 'http://localhost:4020'),

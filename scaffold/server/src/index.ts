@@ -1,17 +1,84 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { createServer } from 'node:http';
 import { config } from './config.js';
+import { closeDb, ensureIndexes, getDb, pingDb } from './db.js';
+import { closeRedis, pingRedis } from './redis.js';
+import { graderRouter } from './routes/grader.js';
 
 const app = express();
+let ready = false;
+let shuttingDown = false;
 
-app.get('/healthz', (_req, res) => {
-  res.json({ ok: true });
+app.get('/healthz', async (_req, res) => {
+  if (!ready || shuttingDown) {
+    res.status(503).json({ ok: false });
+    return;
+  }
+  try {
+    await Promise.all([pingDb(), pingRedis()]);
+    res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error('[healthz] check failed:', err);
+    res.status(503).json({ ok: false });
+  }
 });
 
-// Everything else is yours.
+// Mount /__grader routes with route-local JSON parsing so future raw-body
+// webhook verification on /webhooks/pigeon is never pre-parsed globally.
+app.use('/__grader', graderRouter);
 
-// A plain http server, so you can attach WebSockets to it.
+app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  console.error('[http] unhandled error:', err);
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'internal_error' });
+});
+
 const server = createServer(app);
-server.listen(config.port, () => {
-  console.log(`server on http://localhost:${config.port}`);
+
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  ready = false;
+  console.log(`[server] received ${signal}, shutting down`);
+
+  const forceExit = setTimeout(() => {
+    console.error('[server] forced exit after shutdown timeout');
+    process.exit(1);
+  }, 5000);
+  forceExit.unref();
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.close((err) => (err ? reject(err) : resolve()));
+    });
+    await Promise.all([closeDb(), closeRedis()]);
+    clearTimeout(forceExit);
+    process.exit(0);
+  } catch (err) {
+    console.error('[server] shutdown error:', err);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', () => {
+  void shutdown('SIGTERM');
+});
+process.on('SIGINT', () => {
+  void shutdown('SIGINT');
+});
+
+async function bootstrap(): Promise<void> {
+  const db = await getDb();
+  await ensureIndexes(db);
+  await pingRedis();
+  ready = true;
+
+  server.listen(config.port, () => {
+    console.log(`server on http://localhost:${config.port} (instance=${config.instanceId})`);
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('[server] failed to bootstrap:', err);
+  process.exit(1);
 });
